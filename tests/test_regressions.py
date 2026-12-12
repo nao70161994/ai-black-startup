@@ -190,12 +190,12 @@ const document = {
   getElementById: (id) => { if (!elements.has(id)) elements.set(id, createElement(id)); return elements.get(id); }
 };
 const window = { setTimeout: () => 1, clearTimeout: () => {}, setInterval: () => 1, addEventListener: () => {}, confirm: () => true };
-const navigator = { serviceWorker: { register: () => Promise.resolve({ waiting: null, addEventListener: () => {} }), controller: null } };
+const navigator = { locks: { request: (_, callback) => callback() }, serviceWorker: { register: () => Promise.resolve({ waiting: null, addEventListener: () => {} }), controller: null } };
 const location = { protocol: 'http:', search: input.__locationSearch || '' };
 const localStorage = { getItem: (k) => { if (input.__storageThrows) throw new Error('blocked'); return store[k] || null; }, setItem: (k, v) => { if (input.__storageThrows) throw new Error('blocked'); store[k] = v; }, removeItem: (k) => { if (input.__storageThrows) throw new Error('blocked'); delete store[k]; } };
 vm.runInNewContext(code, { window, document, localStorage, navigator, location, console, Date, Math, Number, String, Boolean, Object, Array, Promise });
 console.log(JSON.stringify({
-  save: store.ai_black_startup_save_v1 ? JSON.parse(store.ai_black_startup_save_v1) : null,
+  save: JSON.parse(input.__storageThrows ? store.ai_black_startup_save_v1 : window.__testApi.STORAGE.getItem('ai_black_startup_save_v1')),
   employeeHtml: elements.get('employeeList').innerHTML,
   employeePanelHtml: elements.get('employeePanel').innerHTML,
   productHtml: elements.get('productPanel').innerHTML,
@@ -914,7 +914,7 @@ const document = {
   execCommand: () => true,
 };
 const window = { setTimeout: (cb) => { timeoutQueue.push(cb); return timeoutQueue.length; }, clearTimeout: () => {}, setInterval: () => 1, addEventListener: () => {}, confirm: () => true };
-const navigator = { serviceWorker: { register: () => Promise.resolve({ waiting: null, addEventListener: () => {} }), controller: null } };
+const navigator = { locks: { request: (_, callback) => callback() }, serviceWorker: { register: () => Promise.resolve({ waiting: null, addEventListener: () => {} }), controller: null } };
 const location = { protocol: 'http:', search: input.__locationSearch || '' };
 const localStorage = { getItem: (k) => { if (input.__storageThrows) throw new Error('blocked'); return store[k] || null; }, setItem: (k, v) => { if (input.__storageThrows) throw new Error('blocked'); store[k] = v; }, removeItem: (k) => { if (input.__storageThrows) throw new Error('blocked'); delete store[k]; } };
 const sandbox = { window, document, localStorage, navigator, location, console, Date, Math, Number, String, Boolean, Object, Array, Promise };
@@ -922,7 +922,7 @@ vm.runInNewContext(code, sandbox);
 vm.runInNewContext(action, sandbox);
 window.__testApi.render();
 console.log(JSON.stringify({
-  save: store.ai_black_startup_save_v1 ? JSON.parse(store.ai_black_startup_save_v1) : null,
+  save: JSON.parse(input.__storageThrows ? store.ai_black_startup_save_v1 : window.__testApi.STORAGE.getItem('ai_black_startup_save_v1')),
   productHtml: elements.get('productPanel').innerHTML,
   primaryProductHtml: elements.get('primaryProductPanel').innerHTML,
   employeePanelHtml: elements.get('employeePanel').innerHTML,
@@ -3974,7 +3974,7 @@ def test_render_does_not_mutate_saved_state_or_runtime_state_shape():
         "pendingDecisionEvent": {"id": "technical_debt_paydown", "productId": "dailyReportAi", "createdAt": 1},
         "assignments": {"sales": {"productAssignments": {"launchPageAi": {"aiIds": ["sales02"]}}}},
         "products": {"dailyReportAi": {"id": "dailyReportAi", "status": "selling", "customers": 3, "productFire": 70, "supportLoad": 60, "churnRisk": 55}},
-    }, "const before = localStorage.getItem('ai_black_startup_save_v1'); const draftBefore = JSON.stringify(window.__testApi.getAssignmentDraftSnapshotForTest()); window.__testApi.render(); const draftAfter = JSON.stringify(window.__testApi.getAssignmentDraftSnapshotForTest()); window.__testResult = {sameSave: before === localStorage.getItem('ai_black_startup_save_v1'), sameDraft: draftBefore === draftAfter}; window.__testApi.saveGame();")
+    }, "const before = window.__testApi.STORAGE.getItem('ai_black_startup_save_v1'); const draftBefore = JSON.stringify(window.__testApi.getAssignmentDraftSnapshotForTest()); window.__testApi.render(); const draftAfter = JSON.stringify(window.__testApi.getAssignmentDraftSnapshotForTest()); window.__testResult = {sameSave: before === window.__testApi.STORAGE.getItem('ai_black_startup_save_v1'), sameDraft: draftBefore === draftAfter}; window.__testApi.saveGame();")
     assert output["testResult"]["sameSave"] is True
     assert output["testResult"]["sameDraft"] is True
 
@@ -4816,7 +4816,9 @@ def test_storage_facade_keeps_game_playable_when_browser_storage_is_blocked():
 
     slot_output = run_game_action_smoke({"__storageThrows": True}, "window.__testApi.saveToSlot('1');")
     assert "このタブを閉じるまでの一時保存" in slot_output["saveManagerStatus"]
-    assert "スロット1へ保存しました" in slot_output["saveManagerStatus"]
+    assert "スロット1へ一時保存しました" in slot_output["saveManagerStatus"]
+    assert "JSONを書き出して" in slot_output["saveManagerStatus"]
+    assert "スロット1へ保存しました" not in slot_output["saveManagerStatus"]
 
 
 def test_imported_free_text_collections_are_bounded_and_normalized():

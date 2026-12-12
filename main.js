@@ -6,7 +6,9 @@
   const PUBLIC_URL = "https://nao70161994.github.io/ai-black-startup/";
   const SAVE_KEY = "ai_black_startup_save_v1";
 
-  const STORAGE = readExternalFactory("AIBS_CREATE_STORAGE_FACADE")(typeof localStorage !== "undefined" ? localStorage : null);
+  const STORAGE_FACADE = readExternalFactory("AIBS_CREATE_STORAGE_FACADE")(typeof localStorage !== "undefined" ? localStorage : null);
+  const SAVE_COORDINATOR = readExternalFactory("AIBS_CREATE_SAVE_COORDINATOR")(STORAGE_FACADE, SAVE_KEY, navigator.locks);
+  const STORAGE = SAVE_COORDINATOR.storage;
   const BALANCE = window.AIBS_BALANCE || {};
   function balanceValue(key, fallback) {
     return Object.prototype.hasOwnProperty.call(BALANCE, key) ? BALANCE[key] : fallback;
@@ -532,14 +534,57 @@
 
   // === Save / Load / Normalize ===
   let saveReadOnly = false;
+  let sharedSaveWarning = "";
+
+  function runSaveOperation(action, onSuccess, failureMessage, onFailure) {
+    function fail(error) {
+      if (onFailure) onFailure();
+      if (error.code === "STALE_SAVE" || error.code === "SAVE_LOCK_UNAVAILABLE" || error.code === "DAMAGED_SAVE_BUNDLE") {
+        const message = error.code === "STALE_SAVE"
+          ? "別のタブで保存が更新されたため、このタブの保存を止めました。必要ならJSONを書き出し、ページを再読み込みしてください。"
+          : "安全に保存できないため書き込みを止めました。JSON書き出しをご利用ください。";
+        if (message !== sharedSaveWarning) showAppToast(message, "warning");
+        sharedSaveWarning = message;
+        setText("saveManagerStatus", message);
+      } else {
+        console.warn("Save failed.", error);
+        if (failureMessage) setSaveManagerStatus(failureMessage);
+      }
+      return false;
+    }
+    try {
+      const result = SAVE_COORDINATOR.run(action);
+      if (result && typeof result.then === "function") return result.then(onSuccess, fail);
+      return onSuccess(result);
+    } catch (error) { return fail(error); }
+  }
+
+  function runSaveReplacement(replace, onSuccess, failureMessage) {
+    let previous = null;
+    return runSaveOperation(function () {
+      previous = state;
+      replace();
+    }, function () {
+      TICK_RUNTIME.resetPenaltyElapsed();
+      scheduleNextTick();
+      render();
+      if (onSuccess) onSuccess();
+      return true;
+    }, failureMessage, function () {
+      if (previous !== null) state = previous;
+    });
+  }
 
   function loadGame() {
-    const loaded = SAVE_RUNTIME.load(STORAGE);
+    const damaged = SAVE_COORDINATOR.damagedRaw !== null;
+    const loaded = damaged ? { readOnly: true } : SAVE_RUNTIME.load(STORAGE);
     saveReadOnly = Boolean(loaded.readOnly);
     if (!loaded.data) {
       state = createInitialState();
       if (saveReadOnly) {
-        setText("saveProtectionMessage", "このセーブは新しいアプリ用です。元のデータを保護するため保存とゲーム進行を停止しています。最新版で開き直してください。");
+        setText("saveProtectionMessage", damaged
+          ? "保護された保存データを読み取れなかったため、書き込みを停止しています。元のデータは書き出せます。"
+          : "このセーブは新しいアプリ用です。元のデータを保護するため保存とゲーム進行を停止しています。最新版で開き直してください。");
         const warning = document.getElementById("saveProtectionNotice");
         if (warning) warning.hidden = false;
         return;
@@ -565,17 +610,27 @@
   function normalizeAssignments(savedAssignments, employees) { return ASSIGNMENT_RUNTIME.normalizeAssignments(savedAssignments, employees || state.employees); }
 
 
-  function saveGame() {
+  function writeGame() {
+    commitRuntimeStateBeforeSave();
+    state.schemaVersion = SAVE_SCHEMA_VERSION;
+    state.appVersion = APP_VERSION;
+    state.lastSavedAt = Date.now();
+    SAVE_RUNTIME.save(STORAGE, state);
+  }
+
+  function saveGame(manual) {
     if (saveReadOnly) return false;
-    try {
-      commitRuntimeStateBeforeSave();
-      state.schemaVersion = SAVE_SCHEMA_VERSION;
-      state.appVersion = APP_VERSION;
-      state.lastSavedAt = Date.now();
-      SAVE_RUNTIME.save(STORAGE, state);
+    return runSaveOperation(function () {
+      writeGame();
+    }, function () {
+      if (manual === true) {
+        const persistent = STORAGE.isPersistent();
+        addLog(persistent ? "success" : "system", persistent
+          ? "手動保存しました。AI社長の記憶領域に刻まれています。"
+          : "このタブ内に一時保存しました。進捗を残すにはJSONを書き出してください。", "company");
+      }
       return true;
-    }
-    catch (error) { console.warn("Save failed.", error); return false; }
+    });
   }
 
   function restoreBackupSave() {
@@ -587,32 +642,23 @@
       return;
     }
     if (!window.confirm("操作前のチェックポイント（なければ直前の正常な保存）へ戻しますか？現在の状態は置き換わります。")) return;
-    try {
+    return runSaveReplacement(function () {
       const restored = SAVE_RUNTIME.restoreBackup(STORAGE);
       state = normalizeState(restored.data);
-      TICK_RUNTIME.resetPenaltyElapsed();
       addLog("system", "バックアップから保存データを復元しました。", "company");
-      saveGame();
-      scheduleNextTick();
-      render();
-    } catch (error) {
-      console.warn("Backup restore failed.", error);
-      addLog("system", "バックアップを復元できませんでした。", "company");
-      renderLatestLog();
-      renderLogs();
-    }
+      writeGame();
+    }, null, "バックアップを復元できませんでした。");
   }
 
   function resetGame() {
     if (saveReadOnly) return;
     if (!window.confirm("保存データを初期化しますか？直前の正常な状態はバックアップから復元できます。")) return;
-    SAVE_RUNTIME.checkpointCurrent(STORAGE);
-    STORAGE.removeItem(SAVE_KEY);
-    state = createInitialState();
-    TICK_RUNTIME.resetPenaltyElapsed();
-    scheduleNextTick();
-    saveGame();
-    render();
+    return runSaveReplacement(function () {
+      SAVE_RUNTIME.checkpointCurrent(STORAGE);
+      STORAGE.removeItem(SAVE_KEY);
+      state = createInitialState();
+      writeGame();
+    }, null, "保存データを初期化できませんでした。");
   }
 
 
@@ -3196,46 +3242,40 @@
   }
 
   function setSaveManagerStatus(message) {
-    showAppToast(message, /できません|失敗/.test(message) ? "warning" : "success");
-    const notice = getStorageModeNotice();
+    showAppToast(message, /できません|失敗|一時保存/.test(message) ? "warning" : "success");
+    const notice = sharedSaveWarning || getStorageModeNotice();
     setText("saveManagerStatus", notice ? notice + " " + message : message);
   }
 
   function saveToSlot(slotId) {
     if (saveReadOnly) return false;
-    try {
+    const id = slotId || getSelectedSaveSlotId();
+    return runSaveOperation(function () {
       commitRuntimeStateBeforeSave();
       state.lastSavedAt = Date.now();
-      SAVE_RUNTIME.saveSlot(STORAGE, slotId || getSelectedSaveSlotId(), state);
-      setSaveManagerStatus("スロット" + (slotId || getSelectedSaveSlotId()) + "へ保存しました。");
+      SAVE_RUNTIME.saveSlot(STORAGE, id, state);
+    }, function () {
+      setSaveManagerStatus(STORAGE.isPersistent() ? "スロット" + id + "へ保存しました。"
+        : "スロット" + id + "へ一時保存しました。進捗を残すにはJSONを書き出してください。");
       renderSaveManagerPanel();
       return true;
-    } catch (error) {
-      setSaveManagerStatus("スロットへ保存できませんでした。空き容量を確認してください。");
-      return false;
-    }
+    }, "スロットへ保存できませんでした。空き容量を確認してください。");
   }
 
   function loadFromSlot(slotId, skipConfirm) {
     if (saveReadOnly) return false;
     const id = slotId || getSelectedSaveSlotId();
     if (!skipConfirm && !window.confirm("スロット" + id + "の状態へ切り替えますか？現在の状態はバックアップへ退避します。")) return false;
-    try {
+    return runSaveReplacement(function () {
       const loaded = SAVE_RUNTIME.loadSlot(STORAGE, id);
-      saveGame();
+      writeGame();
       SAVE_RUNTIME.checkpointCurrent(STORAGE);
       state = normalizeState(loaded.data);
-      TICK_RUNTIME.resetPenaltyElapsed();
       addLog("system", "スロット" + id + "から保存データを読み込みました。", "company");
-      saveGame();
-      scheduleNextTick();
-      render();
+      writeGame();
+    }, function () {
       setSaveManagerStatus("スロット" + id + "を読み込みました。");
-      return true;
-    } catch (error) {
-      setSaveManagerStatus("スロット" + id + "を読み込めませんでした。");
-      return false;
-    }
+    }, "スロット" + id + "を読み込めませんでした。");
   }
 
   function exportSaveJson(skipDownload) {
@@ -3263,22 +3303,16 @@
   function importSaveText(text, skipConfirm) {
     if (saveReadOnly) return false;
     if (!skipConfirm && !window.confirm("JSONの保存状態を読み込みますか？現在の状態はバックアップへ退避します。")) return false;
-    try {
+    return runSaveReplacement(function () {
       const imported = SAVE_RUNTIME.importData(text);
-      saveGame();
+      writeGame();
       SAVE_RUNTIME.checkpointCurrent(STORAGE);
       state = normalizeState(imported);
-      TICK_RUNTIME.resetPenaltyElapsed();
       addLog("system", "JSONから保存データを読み込みました。", "company");
-      saveGame();
-      scheduleNextTick();
-      render();
+      writeGame();
+    }, function () {
       setSaveManagerStatus("JSONセーブを読み込みました。");
-      return true;
-    } catch (error) {
-      setSaveManagerStatus("JSONセーブを読み込めませんでした。形式を確認してください。");
-      return false;
-    }
+    }, "JSONセーブを読み込めませんでした。形式を確認してください。");
   }
 
   function importSelectedSaveFile() {
@@ -4152,7 +4186,7 @@
     loadGame();
     const protectedExport = document.getElementById("exportProtectedSaveButton");
     if (protectedExport) protectedExport.addEventListener("click", function () {
-      const raw = STORAGE.getItem(SAVE_KEY);
+      const raw = SAVE_COORDINATOR.damagedRaw ?? STORAGE.getItem(SAVE_KEY);
       const url = window.URL.createObjectURL(new Blob([raw], { type: "application/json" }));
       const anchor = document.createElement("a");
       anchor.href = url; anchor.download = "ai-black-startup-protected-save.json";
@@ -4163,7 +4197,15 @@
     scheduleRandomReport();
     scheduleNextTick();
     window.setInterval(saveGame, AUTO_SAVE_MS);
-    document.getElementById("saveButton").addEventListener("click", function () { addLog("success", "手動保存しました。AI社長の記憶領域に刻まれています。", "company"); const saved = saveGame(); renderLatestLog(); renderLogs(); renderSaveManagerPanel(); showAppToast(saved ? "ゲームを保存しました" : "保存できませんでした。JSON書き出しをご利用ください", saved ? "success" : "warning"); });
+    document.getElementById("saveButton").addEventListener("click", async function () {
+      const saved = await saveGame(true);
+      renderLatestLog();
+      renderLogs();
+      renderSaveManagerPanel();
+      if (saved && STORAGE.isPersistent()) showAppToast("ゲームを保存しました", "success");
+      else if (saved) setSaveManagerStatus("このタブ内に一時保存しました。進捗を残すにはJSONを書き出してください。");
+      else showAppToast(sharedSaveWarning || "保存できませんでした。JSON書き出しをご利用ください", "warning");
+    });
     const shareButton = document.getElementById("shareButton");
     if (shareButton) shareButton.addEventListener("click", shareGameStatus);
     document.getElementById("resetButton").addEventListener("click", resetGame);
@@ -4194,7 +4236,12 @@
     if (completionClose) completionClose.addEventListener("click", function () { document.getElementById("completionOverlay").hidden = true; });
     const storyClose = document.getElementById("storyClose");
     if (storyClose) storyClose.addEventListener("click", closeStoryModal);
-    window.addEventListener("beforeunload", saveGame);
+    // The last completed write is the durable save. Hidden/pagehide saves
+    // are best effort; a discarded page may never acquire the Web Lock.
+    document.addEventListener("visibilitychange", function () {
+      if (document.visibilityState === "hidden") saveGame();
+    });
+    window.addEventListener("pagehide", saveGame);
     if (saveReadOnly && typeof document.querySelectorAll === "function") {
       document.querySelectorAll("main button, main select, main input").forEach(function (control) { control.disabled = true; });
     }
