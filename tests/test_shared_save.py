@@ -106,7 +106,9 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const key = 'ai_black_startup_save_v1';
 const bundle = key + '_guarded';
-const seed = JSON.stringify({ schemaVersion: 1, companyLevel: 4, money: 25000, totalMoney: 25000, lastSavedAt: Date.now() });
+let now = Date.now();
+class Clock extends Date { static now() { return now; } }
+const seed = JSON.stringify({ schemaVersion: 1, companyLevel: 4, money: 25000, totalMoney: 25000, lastSavedAt: now });
 const disk = new Map([[key, seed]]);
 const localStorage = {
   getItem: k => disk.get(k) ?? null,
@@ -122,7 +124,7 @@ const locks = { request(_, callback) {
 const files = Array.from(fs.readFileSync('index.html', 'utf8').matchAll(/<script src="([^"?]+)/g), match => match[1]);
 const code = files.map(path => fs.readFileSync(path, 'utf8')).join('\n');
 
-function open(lockManager = locks) {
+function open(lockManager = locks, diskStorage = localStorage) {
   const elements = new Map();
   let autosave;
   function element(id) {
@@ -135,15 +137,16 @@ function open(lockManager = locks) {
     });
     return elements.get(id);
   }
+  const events = {};
   const document = {
-    addEventListener(name, action) { if (name === 'DOMContentLoaded') action(); },
+    addEventListener(name, action) { if (name === 'DOMContentLoaded') action(); else events[name] = action; },
     getElementById: element,
   };
   const window = { setTimeout() { return 1; }, clearTimeout() {}, addEventListener() {},
     setInterval(action) { autosave = action; return 1; } };
   vm.runInNewContext(code, { window, document, navigator: { locks: lockManager },
-    localStorage, location: { protocol: 'http:', search: '' }, console: { warn() {}, error: console.error } });
-  return { element, autosave };
+    localStorage: diskStorage, Date: Clock, location: { protocol: 'http:', search: '' }, console: { warn() {}, error: console.error } });
+  return { element, autosave, hide() { document.visibilityState = 'hidden'; events.visibilitychange(); } };
 }
 
 (async () => {
@@ -152,6 +155,11 @@ function open(lockManager = locks) {
   const newer = open();
   await tail;
   await newer.element('saveButton').click();
+  const explicitRevision = JSON.parse(disk.get(bundle)).revision;
+  now += 75;
+  newer.hide();
+  await tail;
+  assert.equal(JSON.parse(disk.get(bundle)).revision, explicitRevision + 1);
   const protectedRaw = disk.get(bundle);
   const saved = JSON.parse(protectedRaw);
   assert.ok(saved.revision >= 3);
@@ -170,6 +178,15 @@ function open(lockManager = locks) {
   await tail;
   assert.equal(unsupported.element('companyLevel').textContent, 4);
   assert.match(unsupported.element('saveManagerStatus').textContent, /安全に保存できない/);
+  assert.equal(disk.get(bundle), protectedRaw);
+  const storageDenied = {
+    getItem() { throw new Error('storage denied'); },
+    setItem() { throw new Error('storage denied'); },
+  };
+  const temporary = open(null, storageDenied);
+  await temporary.element('saveButton').click();
+  assert.match(temporary.element('saveManagerStatus').textContent, /一時保存しました.*JSONを書き出し/);
+  assert.doesNotMatch(temporary.element('saveManagerStatus').textContent, /ゲームを保存しました/);
   assert.equal(disk.get(bundle), protectedRaw);
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """], cwd=ROOT, check=True)

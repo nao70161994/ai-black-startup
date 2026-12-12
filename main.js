@@ -623,7 +623,12 @@
     return runSaveOperation(function () {
       writeGame();
     }, function () {
-      if (manual === true) addLog("success", "手動保存しました。AI社長の記憶領域に刻まれています。", "company");
+      if (manual === true) {
+        const persistent = STORAGE.isPersistent();
+        addLog(persistent ? "success" : "system", persistent
+          ? "手動保存しました。AI社長の記憶領域に刻まれています。"
+          : "このタブ内に一時保存しました。進捗を残すにはJSONを書き出してください。", "company");
+      }
       return true;
     });
   }
@@ -3237,7 +3242,7 @@
   }
 
   function setSaveManagerStatus(message) {
-    showAppToast(message, /できません|失敗/.test(message) ? "warning" : "success");
+    showAppToast(message, /できません|失敗|一時保存/.test(message) ? "warning" : "success");
     const notice = sharedSaveWarning || getStorageModeNotice();
     setText("saveManagerStatus", notice ? notice + " " + message : message);
   }
@@ -3250,7 +3255,8 @@
       state.lastSavedAt = Date.now();
       SAVE_RUNTIME.saveSlot(STORAGE, id, state);
     }, function () {
-      setSaveManagerStatus("スロット" + id + "へ保存しました。");
+      setSaveManagerStatus(STORAGE.isPersistent() ? "スロット" + id + "へ保存しました。"
+        : "スロット" + id + "へ一時保存しました。進捗を残すにはJSONを書き出してください。");
       renderSaveManagerPanel();
       return true;
     }, "スロットへ保存できませんでした。空き容量を確認してください。");
@@ -4196,7 +4202,8 @@
       renderLatestLog();
       renderLogs();
       renderSaveManagerPanel();
-      if (saved) showAppToast("ゲームを保存しました", "success");
+      if (saved && STORAGE.isPersistent()) showAppToast("ゲームを保存しました", "success");
+      else if (saved) setSaveManagerStatus("このタブ内に一時保存しました。進捗を残すにはJSONを書き出してください。");
       else showAppToast(sharedSaveWarning || "保存できませんでした。JSON書き出しをご利用ください", "warning");
     });
     const shareButton = document.getElementById("shareButton");
@@ -4229,6 +4236,8 @@
     if (completionClose) completionClose.addEventListener("click", function () { document.getElementById("completionOverlay").hidden = true; });
     const storyClose = document.getElementById("storyClose");
     if (storyClose) storyClose.addEventListener("click", closeStoryModal);
+    // The last completed write is the durable save. Hidden/pagehide saves
+    // are best effort; a discarded page may never acquire the Web Lock.
     document.addEventListener("visibilitychange", function () {
       if (document.visibilityState === "hidden") saveGame();
     });

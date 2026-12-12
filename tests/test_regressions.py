@@ -4816,7 +4816,9 @@ def test_storage_facade_keeps_game_playable_when_browser_storage_is_blocked():
 
     slot_output = run_game_action_smoke({"__storageThrows": True}, "window.__testApi.saveToSlot('1');")
     assert "このタブを閉じるまでの一時保存" in slot_output["saveManagerStatus"]
-    assert "スロット1へ保存しました" in slot_output["saveManagerStatus"]
+    assert "スロット1へ一時保存しました" in slot_output["saveManagerStatus"]
+    assert "JSONを書き出して" in slot_output["saveManagerStatus"]
+    assert "スロット1へ保存しました" not in slot_output["saveManagerStatus"]
 
 
 def test_imported_free_text_collections_are_bounded_and_normalized():
