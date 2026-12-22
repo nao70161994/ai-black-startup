@@ -50,6 +50,6 @@ def test_phase5_save_schema_and_default_fill():
 
 def test_phase5_release_matches_version():
     version = json.loads((ROOT / "version.json").read_text())["version"]
-    assert version == "2026.11.23.1"
+    assert version == "2026.12.20.1"
     result = subprocess.run(["python", "scripts/release_version.py", "--check"], cwd=ROOT, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr + result.stdout
