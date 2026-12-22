@@ -94,7 +94,7 @@ def main() -> int:
 
         sw_bytes, sw_type = fetch(base_url, "sw.js")
         checked["sw.js"] = sw_type
-        sw = sw_bytes.decode("utf-8")
+        sw = sw_bytes.decode("utf-8").replace("\r\n", "\n")
         if parser.app_version not in sw:
             raise RuntimeError("sw.js: APP_VERSION does not match index.html")
         shell_assets = re.findall(r'^\s*"([^"]+)",?$', sw, re.MULTILINE)
