@@ -344,7 +344,7 @@ ai-black-startup-2026.12.20.1
 - URLに `?v=20261220-1` を付けて開く
 - ブラウザで強制リロードする
 - PWAとして追加している場合は一度ホーム画面から削除して追加し直す
-- ブラウザのサイトデータまたはキャッシュストレージを削除する
+- 【注意】サイトデータや localStorage は削除しない。キャッシュ更新とセーブ削除は別操作。
 - それでも古い画面が残る場合は、ブラウザで `https://nao70161994.github.io/ai-black-startup/?v=20261220-1` を直接開く
 - 開発中はDevToolsのApplicationタブでService WorkerとCache Storageを削除する
 
@@ -529,3 +529,13 @@ Android/iOS実機のPWAインストールとOS共有、長期プレイの面白�
 - **コンプリート**：業界シェア60%以上・総MRR ¥5,000,000以上・推定時価総額 ¥1,000,000,000以上を同時に達成すると演出が一度発生します。達成フラグは保存され、経営画面のCOMPLETE表示と再演ボタンで確認できます。
 - セーブの `schemaVersion` は **4のまま**。新フィールド `acquisitions` / `endingCompleted` とLegal-08の社員レベルは旧データからdefault-fillで補完します。
 - リリース: `version.json` → `python scripts/release_version.py` → `python scripts/release_version.py --check`。回帰確認: `python -m pytest -q`、`node scripts/evaluate_balance.js --assert`、UIチェック。
+
+## 保存形式変更後の復旧方針（レビュー候補）
+
+- 旧版へ単純に戻すと、旧 localStorage の値が表示され、進行が巻き戻ったように見えます。新しい guarded キーは残るため、修正は同形式を読める新版への forward fix を原則とします。サイトデータを消さないでください。
+- 保存管理の通常JSON書き出しは現在のプレイ状態1件を互換形式で保存します。復旧用の全保存データの書き出しは、保存済みの guarded 生データと旧キー（primary、backup、checkpoint、corrupt、slot 1〜3）を両方記録する読み取り専用の別形式です。書き出す前に他のタブを閉じてください。旧版と新版を自動合成せず、ファイルをそのまま通常のJSON読み込みに渡さないでください。
+- 修復時はまず両系統をこのファイルに保全し、guarded を読む新版に戻す。ユーザーが選んだ状態だけを通常JSONで復元する。旧版へ意図的に移す必要があれば、guarded 対応版から通常JSONを書き出し、旧版のJSON読み込みで内容を確認する（主保存のみ。手動スロット・チェックポイントの自動移管はしない）。旧版での追加進捗は別の記録として残り、新版へ戻した時に自動上書きされません。
+
+復旧QA（隔離環境のみ）: Node.js 24 と Chromium/Chrome、旧版の専用チェックアウト（bc46a9c5）を用意し、
+`node scripts/check_save_recovery_browser.js <旧版のチェックアウト> <Chrome実行ファイル>` を実行。
+合成データ、ループバック、専用プロファイルで旧書き込み、移行競合、手動スロット、チェックポイント、実ファイル書き出し、旧版の明示JSON読み込みを確認します。実際のサイトとユーザーの保存は使いません。

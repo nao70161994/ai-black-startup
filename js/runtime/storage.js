@@ -47,6 +47,10 @@ window.AIBS_CREATE_STORAGE_FACADE = function (storage) {
     getItem: getItem,
     setItem: setItem,
     setGuardedItem: setGuardedItem,
+    readPersistentItem: function (key) {
+      if (!persistent) throw new Error("Persistent storage is unavailable");
+      return storage.getItem(String(key));
+    },
     removeItem: removeItem,
     isPersistent: function () { return persistent; }
   };
@@ -145,7 +149,25 @@ window.AIBS_CREATE_SAVE_COORDINATOR = function (storage, saveKey, locks) {
     return locks.request(bundleKey, write);
   }
 
+  // Export both branches as raw records without loading or overwriting either.
+  // This is an archive, not an ordinary game-save import. Reject an unstable
+  // capture rather than claim it is a consistent snapshot of a racing old tab.
+  function exportRecoveryArchive() {
+    const capture = function () {
+      const legacy = {};
+      const guardedRaw = storage.readPersistentItem(bundleKey);
+      keys.forEach(function (key) { legacy[key] = storage.readPersistentItem(key); });
+      if (guardedRaw !== storage.readPersistentItem(bundleKey) || keys.some(function (key) {
+        return legacy[key] !== storage.readPersistentItem(key);
+      })) throw saveError("SAVE_CHANGED_DURING_EXPORT");
+      return JSON.stringify({ format: "ai-black-startup-recovery-archive", version: 1,
+        exportedAt: Date.now(), guardedRaw, legacy }, null, 2);
+    };
+    return locks && typeof locks.request === "function" ? locks.request(bundleKey, capture) : capture();
+  }
+
   return {
+    exportRecoveryArchive,
     storage: { getItem, setItem, removeItem, isPersistent: storage.isPersistent },
     run,
     get damagedRaw() { return loaded.damaged ? loaded.raw : null; }

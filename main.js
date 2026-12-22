@@ -3300,6 +3300,29 @@
     return text;
   }
 
+  function setRecoveryArchiveStatus(message) {
+    const protectedStatus = document.getElementById("protectedArchiveStatus");
+    if (protectedStatus) protectedStatus.textContent = message;
+    setSaveManagerStatus(message);
+  }
+
+  async function exportRecoveryArchive() {
+    try {
+      const text = await SAVE_COORDINATOR.exportRecoveryArchive();
+      const url = window.URL.createObjectURL(new Blob([text], { type: "application/json" }));
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = "ai-black-startup-recovery-archive-" + Date.now() + ".json";
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
+      window.URL.revokeObjectURL(url);
+      setRecoveryArchiveStatus("復旧用の記録を書き出しました。通常のJSON読み込みには使用できません。");
+    } catch (_) {
+      setRecoveryArchiveStatus("復旧用の記録を書き出せませんでした。他のタブを閉じて再試行してください。");
+    }
+  }
+
   function importSaveText(text, skipConfirm) {
     if (saveReadOnly) return false;
     if (!skipConfirm && !window.confirm("JSONの保存状態を読み込みますか？現在の状態はバックアップへ退避します。")) return false;
@@ -4266,6 +4289,10 @@
     if (loadSlotButton) loadSlotButton.addEventListener("click", function () { loadFromSlot(); });
     const exportButton = document.getElementById("exportSaveButton");
     if (exportButton) exportButton.addEventListener("click", function () { exportSaveJson(false); });
+    ["exportRecoveryArchiveButton", "exportProtectedArchiveButton"].forEach(function (id) {
+      const button = document.getElementById(id);
+      if (button) button.addEventListener("click", exportRecoveryArchive);
+    });
     const importButton = document.getElementById("importSaveButton");
     const importInput = document.getElementById("importSaveInput");
     if (importButton && importInput) importButton.addEventListener("click", function () { importInput.click(); });

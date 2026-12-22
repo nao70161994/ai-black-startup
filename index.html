@@ -39,7 +39,7 @@
     <strong>保存データを保護しています</strong><p id="saveProtectionMessage"></p>
     <button id="chooseRestore" type="button" hidden>復元して続ける</button>
     <button id="chooseNew" type="button" hidden>新しく始める</button>
-    <button id="exportProtectedSaveButton" type="button">元のセーブを書き出す</button>
+    <p id="protectedArchiveStatus" aria-live="polite"></p><button id="exportProtectedArchiveButton" type="button">復旧用の全保存データを書き出す</button><button id="exportProtectedSaveButton" type="button">元のセーブを書き出す</button>
   </section>
   <div class="app-shell" id="gameShell">
     <aside class="command-sidebar" aria-label="会社コマンド">
@@ -169,7 +169,7 @@
               <div class="section-heading"><div><span class="section-kicker">DATA VAULT</span><h2>セーブ管理</h2></div><span>3スロット / JSON</span></div><label for="saveSlotSelect">保存スロット</label>
               <div id="saveSummary" class="save-summary"></div><div id="saveSlotCards" class="save-slot-cards"></div>
               <select id="saveSlotSelect"><option value="1">スロット1</option><option value="2">スロット2</option><option value="3">スロット3</option></select>
-              <div class="save-manager-actions"><button id="saveButton" type="button">クイック保存</button><button id="restoreBackupButton" type="button">バックアップ復元</button><button id="saveSlotButton" type="button">スロットへ保存</button><button id="loadSlotButton" type="button">スロットを読込</button></div><details class="save-advanced"><summary>JSONで移行・保管</summary><div class="save-manager-actions"><button id="exportSaveButton" type="button">JSONを書き出す</button><button id="importSaveButton" type="button">JSONを読み込む</button></div></details>
+              <div class="save-manager-actions"><button id="saveButton" type="button">クイック保存</button><button id="restoreBackupButton" type="button">バックアップ復元</button><button id="saveSlotButton" type="button">スロットへ保存</button><button id="loadSlotButton" type="button">スロットを読込</button></div><details class="save-advanced"><summary>JSONで移行・保管</summary><div class="save-manager-actions"><button id="exportSaveButton" type="button">JSONを書き出す</button><button id="exportRecoveryArchiveButton" type="button">復旧用の全保存データを書き出す</button><button id="importSaveButton" type="button">JSONを読み込む</button></div></details>
               <input id="importSaveInput" type="file" accept="application/json,.json" hidden><p id="saveManagerStatus" class="dashboard-summary" aria-live="polite"></p>
             </section>
             <details class="archive-secondary"><summary>共有・ヘルプ・その他の操作</summary><section class="actions" aria-label="その他の操作"><button id="shareButton" type="button" class="share">会社を共有</button><button id="replayTutorialButton" type="button">チュートリアル再生</button><button id="copyPlaytestButton" type="button">匿名プレイ結果をコピー</button></section><details class="reset-settings"><summary>データの初期化</summary><button id="resetButton" type="button" class="danger">データリセット</button></details></details>

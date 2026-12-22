@@ -1,0 +1,44 @@
+
+const fs=require('fs'),http=require('http'),path=require('path'),cp=require('child_process'),os=require('os'),assert=require('node:assert/strict');
+// Usage: node scripts/check_save_recovery_browser.js <exact baseline checkout> <Chrome executable>
+// A unique local profile and loopback origins are created. Never pass a real browser profile.
+const [baselineArg,chrome]=process.argv.slice(2);
+if(!baselineArg||!chrome)throw Error('Pass a disposable baseline checkout and Chrome executable');
+const roots={old:path.resolve(baselineArg),new:path.resolve(__dirname,'..')};
+assert.equal(cp.execFileSync('git',['-C',roots.old,'rev-parse','HEAD'],{encoding:'utf8'}).trim(),'bc46a9c5c90d08b6dbc190d83042a8a15f673a3f','use the precise old baseline');
+const root=fs.mkdtempSync(path.join(os.tmpdir(),'aibs-save-qa-'));
+console.log('Disposable QA output: '+root);
+const K='ai_black_startup_save_v1', G=K+'_guarded'; const sleep=ms=>new Promise(r=>setTimeout(r,ms)); let child;const servers=[];
+async function until(fn,ms=12000){let err;for(let i=0;i<ms/100;i++){try{let v=await fn();if(v)return v;}catch(e){err=e;}await sleep(100);}throw Error('timeout '+err);}
+async function server(){let current='old';const s=http.createServer((req,res)=>{try{const name=decodeURIComponent(new URL(req.url,'http://localhost').pathname).replace(/^\/+/,'')||'index.html';const p=path.resolve(roots[current],name);if(!p.startsWith(roots[current]+path.sep))throw Error();
+const types={'.js':'application/javascript','.html':'text/html','.css':'text/css','.json':'application/json','.webmanifest':'application/manifest+json','.svg':'image/svg+xml','.png':'image/png','.webp':'image/webp'};res.setHeader('Content-Type',types[path.extname(p)]||'application/octet-stream');res.setHeader('Cache-Control','no-store');res.end(fs.readFileSync(p));}catch(e){res.statusCode=404;res.end('missing')}});
+await new Promise(r=>s.listen(0,'127.0.0.1',r));servers.push(s);return{url:'http://127.0.0.1:'+s.address().port+'/?debug=1#records',set(v){current=v;}};}
+let port;
+async function tab(origin,seed=false){const item=await (await fetch('http://127.0.0.1:'+port+'/json/new?about:blank',{method:'PUT'})).json();const ws=new WebSocket(item.webSocketDebuggerUrl);await new Promise((r,j)=>{ws.onopen=r;ws.onerror=j});let n=0;const pending=new Map();ws.onmessage=e=>{const x=JSON.parse(e.data);if(x.id&&pending.has(x.id)){const {r,j}=pending.get(x.id);pending.delete(x.id);if(x.error)j(Error(JSON.stringify(x.error)));else r(x.result);}};
+const send=(method,params={})=>new Promise((r,j)=>{const id=++n;pending.set(id,{r,j});ws.send(JSON.stringify({id,method,params}));});
+const ev=async expression=>{const x=await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(x.exceptionDetails)throw Error(JSON.stringify(x.exceptionDetails));return x.result.value;};
+await send('Page.enable');await send('Page.addScriptToEvaluateOnNewDocument',{source:'Object.defineProperty(navigator,"serviceWorker",{value:undefined});window.confirm=()=>true;'+(seed?'if(location.origin.startsWith("http://127.0.0.1")&&!localStorage.getItem("'+K+'")&&!localStorage.getItem("'+G+'")) localStorage.setItem("'+K+'",JSON.stringify({schemaVersion:1,companyLevel:4,money:25000,totalMoney:25000,lastSavedAt:Date.now()}));':'')});
+await send('Page.navigate',{url:origin.url});await until(()=>ev('document.readyState==="complete"&&!!document.getElementById("saveButton")&&!!document.querySelector("script[src*=main]")'));
+const snap=()=>ev('(()=>{const k="'+K+'",g=localStorage.getItem("'+G+'"),v=g&&JSON.parse(g),m=x=>x?JSON.parse(x).money:null;return {legacy:m(localStorage.getItem(k)),guard:m(v?.values[k]),slot:m(v?.values[k+"_slot_2"]),checkpoint:m(v?.values[k+"_checkpoint"]),oldslot:m(localStorage.getItem(k+"_slot_2")),revision:v?.revision??null,raw:g,doc:document.querySelector("meta[name=app-version]")?.content,visibleMoney:document.getElementById("money")?.textContent,status:document.getElementById("saveManagerStatus")?.textContent}})()');
+const action=async(id,count=0)=>{if(count)await ev('(()=>{const b=document.querySelector("[data-debug-action=money100k]");if(!b)throw Error("debug action not found");for(let i=0;i<'+count+';i++)b.click()})()');await ev('document.getElementById("saveSlotSelect").value="2";document.getElementById("'+id+'").click()');await sleep(500);return snap()};
+const close=async()=>{ws.close();await fetch('http://127.0.0.1:'+port+'/json/close/'+item.id)};
+return{ev,snap,action,send,close};}
+function report(name,s){let {raw,...rest}=s; console.log(name,JSON.stringify(rest));}
+(async()=>{
+const profile=path.join(root,'profile2-'+Date.now());child=cp.spawn(chrome,['--headless=new','--disable-gpu','--no-first-run','--disable-background-networking','--remote-debugging-port=0','--user-data-dir='+profile,'about:blank'],{windowsHide:true,stdio:'ignore'});port=await until(()=>Number(fs.readFileSync(path.join(profile,'DevToolsActivePort'),'utf8').split(/\r?\n/)[0]));
+const r=await server();let old=await tab(r,true);await old.action('saveButton');
+await old.ev('window.__hold=false;navigator.locks.request("'+G+'",()=>new Promise(resolve=>{window.releaseHold=resolve;window.__hold=true}));true;');await until(()=>old.ev('window.__hold'));
+r.set('new');let pending=await tab(r);await sleep(500);let o=await old.action('saveButton',1);assert.equal(o.legacy,125000);await old.ev('window.releaseHold()');await sleep(500);let p=await pending.snap();report('pre-migration-race',p);assert.equal(p.guard,null);assert.equal(p.legacy,125000);assert.match(p.status,/別のタブ/);await pending.close();await old.close();
+let n=await tab(r);let migrated=await n.action('saveButton');assert.equal(migrated.guard,125000);report('race reload',migrated);await n.close();
+const x=await server();old=await tab(x,true);await old.action('saveButton');x.set('new');n=await tab(x);await n.action('saveButton',2);await n.action('saveSlotButton');let s=await n.action('saveButton',1);assert.equal(s.guard,325000);assert.equal(s.slot,225000);
+s=await n.action('loadSlotButton');assert.equal(s.guard,225000);assert.equal(s.checkpoint,325000);assert.equal(s.slot,225000);report('candidate manual slot/load checkpoint',s);
+s=await n.action('restoreBackupButton');assert.equal(s.guard,325000);report('candidate restore checkpoint',s);
+const oldWrite=await old.action('saveSlotButton',1);assert.equal(oldWrite.oldslot,125000);assert.equal(oldWrite.slot,225000);const oldPrimary=await old.action('saveButton');assert.equal(oldPrimary.legacy,125000);assert.equal(oldPrimary.guard,325000);report('true old writer',oldPrimary);
+const download=path.join(profile,'downloads');fs.mkdirSync(download,{recursive:true});await n.send('Page.setDownloadBehavior',{behavior:'allow',downloadPath:download});
+await n.ev('document.getElementById("exportRecoveryArchiveButton").click()');const archiveFile=await until(()=>fs.readdirSync(download).find(x=>x.startsWith('ai-black-startup-recovery-archive-')&&x.endsWith('.json')));const archive=JSON.parse(fs.readFileSync(path.join(download,archiveFile),'utf8'));assert.equal(JSON.parse(archive.legacy[K]).money,125000);assert.equal(JSON.parse(JSON.parse(archive.guardedRaw).values[K]).money,325000);assert.equal(JSON.parse(JSON.parse(archive.guardedRaw).values[K+'_slot_2']).money,225000);assert.equal(JSON.parse(archive.legacy[K+'_slot_2']).money,125000);console.log('actual archive download valid, both forks and slots preserved');
+await n.ev('document.getElementById("exportSaveButton").click()');const regular=await until(()=>fs.readdirSync(download).find(x=>x.startsWith('ai-black-startup-save-')&&x.endsWith('.json')));const reg=JSON.parse(fs.readFileSync(path.join(download,regular),'utf8'));assert.equal(reg.data.money,325000);await n.close();await old.close();
+x.set('old');old=await tab(x);let rollback=await old.action('saveButton');assert.equal(rollback.legacy,125000);assert.match(rollback.visibleMoney,/125/);report('rollback visible',rollback);
+const doc=await old.send('DOM.getDocument');const input=await old.send('DOM.querySelector',{nodeId:doc.root.nodeId,selector:'#importSaveInput'});await old.send('DOM.setFileInputFiles',{nodeId:input.nodeId,files:[path.join(download,regular)]});await until(async()=> (await old.snap()).legacy===325000);let imported=await old.snap();assert.equal(imported.guard,325000);assert.match(imported.visibleMoney,/325/);assert.equal(imported.oldslot,125000);report('explicit normal JSON imported in old app',imported);await old.close();
+x.set('new');n=await tab(x);let again=await n.action('saveButton');assert.equal(again.guard,325000);assert.equal(again.slot,225000);assert.match(again.visibleMoney,/325/);report('candidate again',again);await n.close();
+console.log('ALL BROWSER ASSERTIONS PASS');
+})().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>{if(child)child.kill();for(const s of servers)s.close();setTimeout(()=>process.exit(process.exitCode||0),1000)});
